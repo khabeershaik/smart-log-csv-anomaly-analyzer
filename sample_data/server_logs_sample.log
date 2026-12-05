@@ -1,0 +1,35 @@
+2026-12-05T10:00:01Z INFO [api-gateway] Service started on port 8080
+2026-12-05T10:00:03Z DEBUG [config-loader] Loaded 14 environment settings
+2026-12-05T10:00:05Z INFO [db-pool] Initialized connection pool size=20
+2026-12-05T10:00:10Z INFO [auth] User login succeeded user_id=1042
+2026-12-05T10:00:14Z DEBUG [cache] Cache hit for key session:1042
+2026-12-05T10:00:19Z INFO [orders] GET /api/v1/orders status=200 latency=18ms
+2026-12-05T10:00:24Z INFO [orders] POST /api/v1/orders status=201 latency=42ms
+2026-12-05T10:00:29Z DEBUG [scheduler] Heartbeat check completed in 3ms
+2026-12-05T10:00:35Z WARN [cache] Redis latency elevated latency=145ms threshold=100ms
+2026-12-05T10:00:41Z INFO [billing] Invoice generated invoice_id=8821
+2026-12-05T10:00:46Z DEBUG [auth] Token refreshed for user_id=1042
+2026-12-05T10:00:52Z INFO [orders] GET /api/v1/orders/8821 status=200 latency=15ms
+2026-12-05T10:01:02Z ERROR [db-pool] Failed to acquire connection from primary-db after 3000ms (attempt 1)
+2026-12-05T10:01:05Z ERROR [db-pool] Failed to acquire connection from primary-db after 3000ms (attempt 2)
+2026-12-05T10:01:08Z ERROR [db-pool] Failed to acquire connection from primary-db after 3000ms (attempt 3)
+2026-12-05T10:01:11Z ERROR [db-pool] Failed to acquire connection from primary-db after 3000ms (attempt 4)
+2026-12-05T10:01:14Z CRITICAL [db-pool] Primary database connection pool exhausted; entering degraded mode
+2026-12-05T10:01:18Z WARN [api-gateway] Circuit breaker opened for upstream service inventory-svc
+2026-12-05T10:01:22Z INFO [health] Health probe returned degraded status=503
+2026-12-05T10:01:26Z ERROR [worker] Unhandled exception in job_id=5012 payload={"event":"order_sync","retry":3,"region":"us-east-1","trace":"db.pool.TimeoutError: pool exhausted while waiting on semaphore acquire at connection_pool.py:214 -> query_runner.py:88 -> order_sync.py:42 -> worker_loop.py:119"}
+2026-12-05T10:01:31Z DEBUG [db-pool] Attempting failover to replica-db-01
+2026-12-05T10:01:36Z INFO [db-pool] Failover connection established on replica-db-01
+2026-12-05T10:01:40Z INFO [api-gateway] Circuit breaker half-open for inventory-svc
+2026-12-05T10:01:45Z INFO [orders] GET /api/v1/orders status=200 latency=24ms
+2026-12-05T10:01:50Z DEBUG [cache] Cache hit for key catalog:featured
+2026-12-05T10:01:55Z INFO [auth] User login succeeded user_id=2089
+2026-12-05T10:02:01Z INFO [billing] Payment captured payment_id=9914
+2026-12-05T10:02:06Z DEBUG [scheduler] Cleanup job removed 12 expired sessions
+2026-12-05T10:02:12Z INFO [orders] POST /api/v1/orders status=201 latency=39ms
+2026-12-05T10:02:18Z WARN [memory] Heap usage at 81% of configured limit
+2026-12-05T10:02:24Z CRITICAL [worker] OutOfMemoryError in background worker pod=worker-03; restarting process
+2026-12-05T10:02:30Z INFO [worker] Worker pod=worker-03 restarted successfully
+2026-12-05T10:02:36Z DEBUG [health] All readiness checks passing
+2026-12-05T10:02:42Z INFO [orders] GET /api/v1/orders status=200 latency=19ms
+2026-12-05T10:02:48Z INFO [api-gateway] Request throughput stabilized at 152 req/s

@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Smart Log &amp; CSV Anomaly Analyzer</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">SL</div>
+        <div>
+          <h1>Smart Log &amp; CSV Anomaly Analyzer</h1>
+          <p class="subtitle">Statistical outlier detection for metrics CSVs and severity/pattern diagnostics for logs</p>
+        </div>
+      </div>
+
+      <div class="api-controls">
+        <label class="api-url-group" for="api-base-url">
+          <span class="api-url-label">API Base URL</span>
+          <input
+            id="api-base-url"
+            type="url"
+            value="http://127.0.0.1:8000"
+            placeholder="http://127.0.0.1:8000"
+            spellcheck="false"
+          />
+        </label>
+        <div class="health-badge" id="health-badge" data-status="checking" role="status" aria-live="polite">
+          <span class="health-dot" aria-hidden="true"></span>
+          <span id="health-text">Checking API...</span>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" id="check-health-btn">
+          Check Health
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" role="tablist" aria-label="Analyzer tools">
+      <button
+        type="button"
+        class="tab-btn active"
+        id="tab-csv"
+        role="tab"
+        aria-selected="true"
+        aria-controls="panel-csv"
+        data-tab="csv"
+      >
+        CSV Anomaly Analyzer
+      </button>
+      <button
+        type="button"
+        class="tab-btn"
+        id="tab-logs"
+        role="tab"
+        aria-selected="false"
+        aria-controls="panel-logs"
+        data-tab="logs"
+      >
+        Log Anomaly Analyzer
+      </button>
+    </nav>
+
+    <!-- CSV Analyzer Section -->
+    <section id="panel-csv" class="tab-panel active" role="tabpanel" aria-labelledby="tab-csv">
+      <div class="card control-card">
+        <div class="card-header">
+          <div>
+            <h2>Upload CSV Metrics</h2>
+            <p class="card-hint">
+              Detects row-level numeric outliers using Z-score and IQR bounds while reporting missing values and column statistics.
+            </p>
+          </div>
+          <button type="button" class="btn btn-ghost" id="load-sample-csv-btn">
+            Load Sample CSV
+          </button>
+        </div>
+
+        <form id="csv-form" class="analyzer-form" novalidate>
+          <div class="form-grid csv-grid">
+            <div class="field">
+              <label for="csv-file-input">CSV File (<code>.csv</code>)</label>
+              <label class="file-dropzone" id="csv-dropzone" for="csv-file-input">
+                <input id="csv-file-input" type="file" accept=".csv,text/csv" />
+                <span class="dropzone-title" id="csv-file-label">Choose a CSV file or drag &amp; drop here</span>
+                <span class="dropzone-meta" id="csv-file-meta">Supports UTF-8 CSV files with numeric metric columns</span>
+              </label>
+            </div>
+
+            <div class="field threshold-field">
+              <label for="z-threshold-input">Z-Score Threshold</label>
+              <input
+                id="z-threshold-input"
+                type="number"
+                step="0.1"
+                min="0.1"
+                value="2.5"
+                required
+              />
+              <span class="field-hint">Flags values where |z| &gt; threshold (default 2.5)</span>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="analyze-csv-btn">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label">Analyze CSV</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="clear-csv-btn">Reset</button>
+          </div>
+        </form>
+
+        <div id="csv-error" class="alert alert-error hidden" role="alert"></div>
+      </div>
+
+      <div id="csv-results" class="results-area hidden">
+        <div class="metrics-grid" id="csv-summary-cards"></div>
+
+        <div class="card">
+          <div class="card-header compact">
+            <h3>Column Overview &amp; Statistics</h3>
+            <span class="badge badge-neutral" id="csv-threshold-badge"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Column</th>
+                  <th>Missing</th>
+                  <th>Mean</th>
+                  <th>Std Dev</th>
+                  <th>Min</th>
+                  <th>Q1</th>
+                  <th>Median</th>
+                  <th>Q3</th>
+                  <th>Max</th>
+                </tr>
+              </thead>
+              <tbody id="csv-stats-body"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header compact">
+            <h3>Flagged Anomaly Rows</h3>
+            <span class="badge" id="csv-anomaly-badge"></span>
+          </div>
+          <div id="csv-anomalies-empty" class="empty-state hidden">
+            No numeric anomalies detected at the current threshold.
+          </div>
+          <div class="table-wrap" id="csv-anomalies-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Row #</th>
+                  <th>Row Values</th>
+                  <th>Detection Reasons</th>
+                </tr>
+              </thead>
+              <tbody id="csv-anomalies-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Log Analyzer Section -->
+    <section id="panel-logs" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-logs">
+      <div class="card control-card">
+        <div class="card-header">
+          <div>
+            <h2>Analyze Application Logs</h2>
+            <p class="card-hint">
+              Upload a <code>.log</code>/<code>.txt</code> file or paste raw log lines to inspect severity distribution, error rate, repeated bursts, and oversized lines.
+            </p>
+          </div>
+          <button type="button" class="btn btn-ghost" id="load-sample-logs-btn">
+            Load Sample Logs
+          </button>
+        </div>
+
+        <form id="logs-form" class="analyzer-form" novalidate>
+          <div class="form-grid logs-grid">
+            <div class="field">
+              <label for="log-file-input">Upload Log File (optional, <code>.log</code> / <code>.txt</code>)</label>
+              <label class="file-dropzone compact" id="log-dropzone" for="log-file-input">
+                <input id="log-file-input" type="file" accept=".log,.txt,text/plain" />
+                <span class="dropzone-title" id="log-file-label">Choose a log file or drag &amp; drop</span>
+                <span class="dropzone-meta" id="log-file-meta">Uploaded file takes precedence over pasted text if selected</span>
+              </label>
+            </div>
+
+            <div class="field">
+              <div class="label-row">
+                <label for="log-text-input">Or Paste Raw Logs</label>
+                <span class="field-hint" id="log-char-count">0 lines</span>
+              </div>
+              <textarea
+                id="log-text-input"
+                rows="8"
+                placeholder="2026-12-05T10:00:01Z INFO [api-gateway] Service started on port 8080&#10;2026-12-05T10:01:02Z ERROR [db-pool] Failed to acquire connection..."
+                spellcheck="false"
+              ></textarea>
+            </div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" id="analyze-logs-btn">
+              <span class="btn-spinner" aria-hidden="true"></span>
+              <span class="btn-label">Analyze Logs</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="clear-logs-btn">Reset</button>
+          </div>
+        </form>
+
+        <div id="logs-error" class="alert alert-error hidden" role="alert"></div>
+      </div>
+
+      <div id="logs-results" class="results-area hidden">
+        <div class="metrics-grid" id="logs-summary-cards"></div>
+
+        <div class="card">
+          <div class="card-header compact">
+            <h3>Severity Breakdown</h3>
+            <span class="badge badge-neutral" id="logs-total-badge"></span>
+          </div>
+          <div class="level-grid" id="logs-level-grid"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-header compact">
+            <h3>Anomalous Log Entries</h3>
+            <span class="badge" id="logs-anomaly-badge"></span>
+          </div>
+          <div id="logs-anomalies-empty" class="empty-state hidden">
+            No anomalous log entries detected.
+          </div>
+          <div class="table-wrap" id="logs-anomalies-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Line</th>
+                  <th>Level</th>
+                  <th>Reason</th>
+                  <th>Log Content</th>
+                </tr>
+              </thead>
+              <tbody id="logs-anomalies-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span>Smart Log &amp; CSV Anomaly Analyzer &middot; FastAPI + Vanilla JS</span>
+    <span>Start backend: <code>uvicorn backend.main:app --reload</code></span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
