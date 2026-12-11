@@ -1,35 +1,39 @@
 # Smart Log & CSV Anomaly Analyzer
 
-A full-stack web application for detecting statistical anomalies in CSV datasets and identifying unusual patterns in application server logs.
+A full-stack web application that analyzes CSV datasets and application logs to identify unusual patterns, detect statistical anomalies, and visualize potential issues through an interactive dashboard.
 
-**Live Demo:** https://smart-log-csv-anomaly-analyzer.vercel.app/
-
-**Backend API:** https://smart-log-csv-anomaly-analyzer-api.onrender.com/
-
-**API Documentation:** https://smart-log-csv-anomaly-analyzer-api.onrender.com/docs
+<p align="center">
+  <a href="https://smart-log-csv-anomaly-analyzer.vercel.app/"><strong>🚀 Live Demo</strong></a> •
+  <a href="https://smart-log-csv-anomaly-analyzer-api.onrender.com/docs"><strong>📘 API Documentation</strong></a> •
+  <a href="https://github.com/khabeershaik/smart-log-csv-anomaly-analyzer"><strong>💻 GitHub Repository</strong></a>
+</p>
 
 ---
 
 ## Overview
 
-Smart Log & CSV Anomaly Analyzer is a web-based diagnostic tool designed to analyze numerical datasets and application logs.
+Smart Log & CSV Anomaly Analyzer is a web-based diagnostic tool designed to simplify the analysis of numerical datasets and application server logs.
 
-It uses statistical techniques to identify unusual data points, missing values, severity spikes, and repeated error patterns, presenting the results through an interactive dashboard.
+The application uses statistical techniques to identify unusual data points, missing values, and abnormal log patterns. Analysis results are presented through an interactive dashboard with metric trend charts, anomaly highlighting, and log severity visualizations.
 
-The application consists of a Python FastAPI backend and a responsive HTML, CSS, and JavaScript frontend.
+It consists of a Python FastAPI backend and a responsive frontend built using HTML, CSS, and JavaScript.
 
 ## Features
 
-### CSV Anomaly Detection
-- Upload and analyze CSV files.
+### 1. CSV Anomaly Detection
+
+- Upload and analyze CSV datasets.
 - Generate descriptive statistics for numerical columns.
 - Identify missing values and their percentages.
 - Detect anomalies using Z-Score and Interquartile Range (IQR).
 - Configure the Z-Score detection threshold.
 - Handle zero-variance numerical columns safely.
+- Visualize numerical metrics using interactive trend charts.
+- Highlight anomalous data points in the chart.
 
-### Application Log Analysis
-- Analyze uploaded log files or pasted raw log text.
+### 2. Application Log Analysis
+
+- Upload log files or paste raw log text.
 - Classify log entries by severity:
   - DEBUG
   - INFO
@@ -39,19 +43,23 @@ The application consists of a Python FastAPI backend and a responsive HTML, CSS,
 - Calculate error rates and severity distributions.
 - Identify repeated error patterns.
 - Detect unusually long log entries.
+- Visualize severity counts using interactive charts.
 
-### Interactive Dashboard
-- Responsive web interface.
+### 3. Interactive Dashboard
+
+- Responsive user interface.
 - Live backend health monitoring.
 - Built-in sample CSV and log datasets.
 - Configurable analysis settings.
-- Structured results and anomaly reports.
+- Structured analysis results and anomaly reports.
+- Interactive data visualizations powered by Chart.js.
 
 ## Technology Stack
 
 | Component | Technologies |
 |---|---|
 | Frontend | HTML5, CSS3, JavaScript |
+| Data Visualization | Chart.js |
 | Backend | Python, FastAPI |
 | Data Processing | Pandas, NumPy |
 | API Server | Uvicorn |
@@ -73,6 +81,7 @@ flowchart TD
     H --> I
     I --> D
     D --> B
+    B --> J[Chart.js Visualizations]
 ```
 
 ## Project Structure
@@ -101,15 +110,12 @@ smart-log-csv-anomaly-analyzer/
 
 ## Getting Started
 
-Follow these instructions to run the project locally.
+Follow these steps to run the project locally.
 
 ### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/khabeershaik/smart-log-csv-anomaly-analyzer.git
-```
-
-```bash
 cd smart-log-csv-anomaly-analyzer
 ```
 
@@ -118,100 +124,3 @@ cd smart-log-csv-anomaly-analyzer
 Navigate to the backend directory:
 
 ```bash
-cd backend
-```
-
-Create a virtual environment:
-
-```bash
-python -m venv venv
-```
-
-Activate the environment.
-
-Windows:
-
-```bash
-venv\Scripts\activate
-```
-
-Install dependencies:
-
-```bash
-pip install -r requirements.txt
-```
-
-### 3. Start the Backend Server
-
-```bash
-uvicorn main:app --reload
-```
-
-The backend will run at:
-
-`http://127.0.0.1:8000`
-
-API documentation:
-
-`http://127.0.0.1:8000/docs`
-
-### 4. Run the Frontend
-
-Open the `frontend/index.html` file in your browser.
-
-Set the API Base URL to:
-
-`http://127.0.0.1:8000`
-
-You can now use the application locally.
-
-## API Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/health` | Backend health check |
-| POST | `/api/analyze/csv` | Analyze CSV files |
-| POST | `/api/analyze/logs` | Analyze application logs |
-
-Interactive API documentation is available at:
-
-https://smart-log-csv-anomaly-analyzer-api.onrender.com/docs
-
-## Deployment
-
-The application is deployed using separate frontend and backend hosting services.
-
-**Frontend – Vercel**
-- Hosts the static web application.
-- Provides a public website URL.
-- Supports automatic deployments through GitHub.
-
-**Backend – Render**
-- Hosts the Python FastAPI application.
-- Handles CSV and log analysis requests.
-- Exposes REST API endpoints to the frontend.
-
-## Sample Datasets
-
-The repository includes sample datasets for testing:
-
-- `metrics_sample.csv` – Sample server metrics containing injected anomalies and missing values.
-- `server_logs_sample.log` – Sample application logs containing error patterns.
-
-## Future Improvements
-
-- Advanced anomaly detection techniques.
-- More configurable detection parameters.
-- Enhanced data visualization.
-- Historical analysis and reporting.
-- Exportable anomaly reports.
-
-## Author
-
-**Khabeer Shaik**
-
-GitHub: https://github.com/khabeershaik
-
----
-
-If you find this project useful, consider giving the repository a ⭐!
