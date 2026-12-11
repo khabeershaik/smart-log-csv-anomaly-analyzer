@@ -453,6 +453,102 @@ function showCsvChartEmpty(message) {
   elements.csvChartWrap.classList.add("hidden");
 }
 
+function toFiniteMetricNumber(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function parseCsvRecords(csvText) {
+  const cleaned = String(csvText || "").replace(/^\uFEFF/, "");
+  const records = [];
+  let currentRow = [];
+  let currentCell = "";
+  let inQuotes = false;
+
+  for (let i = 0; i < cleaned.length; i += 1) {
+    const ch = cleaned[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (cleaned[i + 1] === '"') {
+          currentCell += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        currentCell += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ",") {
+      currentRow.push(currentCell);
+      currentCell = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && cleaned[i + 1] === "\n") {
+        i += 1;
+      }
+      currentRow.push(currentCell);
+      if (currentRow.some((cell) => cell.trim() !== "")) {
+        records.push(currentRow);
+      }
+      currentRow = [];
+      currentCell = "";
+    } else {
+      currentCell += ch;
+    }
+  }
+
+  currentRow.push(currentCell);
+  if (currentRow.some((cell) => cell.trim() !== "")) {
+    records.push(currentRow);
+  }
+  return records;
+}
+
+function parseCsvFallbackRows(csvText, apiPayload) {
+  const records = parseCsvRecords(csvText);
+  if (records.length < 2) {
+    return [];
+  }
+
+  const headerRow = records[0].map((col) => col.trim());
+  const columns =
+    Array.isArray(apiPayload.columns) && apiPayload.columns.length === headerRow.length
+      ? apiPayload.columns
+      : headerRow;
+  const numericStats = apiPayload.numeric_stats || {};
+
+  return records.slice(1).map((cells, idx) => {
+    const rowData = {};
+    columns.forEach((col, colIndex) => {
+      const rawCell = colIndex < cells.length ? cells[colIndex] : "";
+      const trimmed = rawCell.trim();
+      if (Object.prototype.hasOwnProperty.call(numericStats, col)) {
+        rowData[col] = toFiniteMetricNumber(trimmed);
+      } else {
+        rowData[col] = trimmed === "" ? null : rawCell;
+      }
+    });
+    return {
+      row_index: idx,
+      row_data: rowData,
+    };
+  });
+}
+
 function renderCsvMetricChart(data, selectedColumn) {
   destroyChart("csv");
 
@@ -501,7 +597,7 @@ function renderCsvMetricChart(data, selectedColumn) {
     rawXValues.push(tsColumn && rawX !== null && rawX !== undefined ? String(rawX) : `Row #${row.row_index}`);
 
     const rawMetric = rowData[selectedColumn];
-    const numericVal = typeof rawMetric === "number" && Number.isFinite(rawMetric) ? rawMetric : null;
+    const numericVal = toFiniteMetricNumber(rawMetric);
     if (numericVal === null) {
       missingCount += 1;
     }
@@ -1176,6 +1272,10 @@ async function handleCsvSubmit(event) {
     }
 
     const payload = await response.json();
+    if ((!Array.isArray(payload.rows) || payload.rows.length === 0) && state.csvFile) {
+      const csvText = await state.csvFile.text();
+      payload.rows = parseCsvFallbackRows(csvText, payload);
+    }
     renderCsvResults(payload);
     checkApiHealth();
   } catch (err) {
