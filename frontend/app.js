@@ -69,6 +69,11 @@ const SAMPLE_LOG_CONTENT = `2026-12-05T10:00:01Z INFO [api-gateway] Service star
 const state = {
   csvFile: null,
   logFile: null,
+  csvAnalysis: null,
+  charts: {
+    csv: null,
+    logs: null,
+  },
 };
 
 const elements = {
@@ -93,6 +98,14 @@ const elements = {
   csvError: document.getElementById("csv-error"),
   csvResults: document.getElementById("csv-results"),
   csvSummaryCards: document.getElementById("csv-summary-cards"),
+  csvChartCard: document.getElementById("csv-chart-card"),
+  csvChartTitle: document.getElementById("csv-chart-title"),
+  csvChartSubtitle: document.getElementById("csv-chart-subtitle"),
+  csvChartColumn: document.getElementById("csv-chart-column"),
+  csvChartAnomalyBadge: document.getElementById("csv-chart-anomaly-badge"),
+  csvChartEmpty: document.getElementById("csv-chart-empty"),
+  csvChartWrap: document.getElementById("csv-chart-wrap"),
+  csvMetricChart: document.getElementById("csv-metric-chart"),
   csvThresholdBadge: document.getElementById("csv-threshold-badge"),
   csvStatsBody: document.getElementById("csv-stats-body"),
   csvAnomalyBadge: document.getElementById("csv-anomaly-badge"),
@@ -115,6 +128,11 @@ const elements = {
   logsSummaryCards: document.getElementById("logs-summary-cards"),
   logsTotalBadge: document.getElementById("logs-total-badge"),
   logsLevelGrid: document.getElementById("logs-level-grid"),
+  logsChartCard: document.getElementById("logs-chart-card"),
+  logsChartHighlightBadge: document.getElementById("logs-chart-highlight-badge"),
+  logsChartEmpty: document.getElementById("logs-chart-empty"),
+  logsChartWrap: document.getElementById("logs-chart-wrap"),
+  logsSeverityChart: document.getElementById("logs-severity-chart"),
   logsAnomalyBadge: document.getElementById("logs-anomaly-badge"),
   logsAnomaliesEmpty: document.getElementById("logs-anomalies-empty"),
   logsAnomaliesWrap: document.getElementById("logs-anomalies-wrap"),
@@ -232,10 +250,19 @@ function switchTab(targetTab) {
   elements.panelCsv.classList.toggle("active", showCsv);
   elements.panelLogs.classList.toggle("hidden", showCsv);
   elements.panelLogs.classList.toggle("active", !showCsv);
+
+  requestAnimationFrame(() => {
+    if (showCsv && state.charts.csv) {
+      state.charts.csv.resize();
+    } else if (!showCsv && state.charts.logs) {
+      state.charts.logs.resize();
+    }
+  });
 }
 
 function setCsvFile(file, sourceNote = "") {
   state.csvFile = file;
+  elements.csvDropzone.classList.toggle("has-file", Boolean(file));
   if (!file) {
     elements.csvFileLabel.textContent = "Choose a CSV file or drag & drop here";
     elements.csvFileMeta.textContent = "Supports UTF-8 CSV files with numeric metric columns";
@@ -249,6 +276,7 @@ function setCsvFile(file, sourceNote = "") {
 
 function setLogFile(file) {
   state.logFile = file;
+  elements.logDropzone.classList.toggle("has-file", Boolean(file));
   if (!file) {
     elements.logFileLabel.textContent = "Choose a log file or drag & drop";
     elements.logFileMeta.textContent = "Uploaded file takes precedence over pasted text if selected";
@@ -296,28 +324,629 @@ function wireDropzone(dropzoneEl, fileInputEl, onFileSelected) {
   });
 }
 
+function destroyChart(key) {
+  if (state.charts[key]) {
+    state.charts[key].destroy();
+    state.charts[key] = null;
+  }
+}
+
+function isLikelyTimestampValue(value) {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const trimmed = value.trim();
+  if (!trimmed || /^-?\d+(\.\d+)?$/.test(trimmed)) {
+    return false;
+  }
+  return Number.isFinite(Date.parse(trimmed));
+}
+
+function detectTimestampColumn(data) {
+  const columns = data.columns || [];
+  const statsMap = data.numeric_stats || {};
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  const nonNumericCols = columns.filter((col) => !Object.prototype.hasOwnProperty.call(statsMap, col));
+
+  if (nonNumericCols.length === 0 || rows.length === 0) {
+    return null;
+  }
+
+  const prioritized = [...nonNumericCols].sort((a, b) => {
+    const aName = /time|date|timestamp|^ts$|created/i.test(a) ? 0 : 1;
+    const bName = /time|date|timestamp|^ts$|created/i.test(b) ? 0 : 1;
+    return aName - bName;
+  });
+
+  const sampleRows = rows.slice(0, 25);
+  for (const col of prioritized) {
+    const nonNull = sampleRows
+      .map((row) => (row.row_data ? row.row_data[col] : null))
+      .filter((val) => val !== null && val !== undefined && String(val).trim() !== "");
+    if (nonNull.length === 0) {
+      continue;
+    }
+    const validCount = nonNull.filter(isLikelyTimestampValue).length;
+    if (validCount / nonNull.length >= 0.7) {
+      return col;
+    }
+  }
+
+  return null;
+}
+
+function checkMultiDaySpan(rows, tsColumn) {
+  if (!tsColumn) {
+    return false;
+  }
+  const dayKeys = new Set();
+  for (const row of rows) {
+    const raw = row.row_data ? row.row_data[tsColumn] : null;
+    if (!isLikelyTimestampValue(raw)) {
+      continue;
+    }
+    const d = new Date(raw);
+    dayKeys.add(`${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`);
+    if (dayKeys.size > 1) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function formatChartXLabel(rawValue, rowIndex, hasTimestamp, multiDay) {
+  if (!hasTimestamp || rawValue === null || rawValue === undefined || String(rawValue).trim() === "") {
+    return `Row #${rowIndex}`;
+  }
+  const str = String(rawValue).trim();
+  const parsed = Date.parse(str);
+  if (!Number.isFinite(parsed)) {
+    return str;
+  }
+  const date = new Date(parsed);
+  if (multiDay) {
+    return date.toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  return date.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+}
+
+function populateCsvMetricSelector(numericColumns) {
+  const previousValue = elements.csvChartColumn.value;
+  elements.csvChartColumn.innerHTML = "";
+
+  if (numericColumns.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No numeric columns";
+    elements.csvChartColumn.appendChild(opt);
+    elements.csvChartColumn.disabled = true;
+    return "";
+  }
+
+  numericColumns.forEach((col) => {
+    const opt = document.createElement("option");
+    opt.value = col;
+    opt.textContent = col;
+    elements.csvChartColumn.appendChild(opt);
+  });
+
+  elements.csvChartColumn.disabled = false;
+  const selected = numericColumns.includes(previousValue) ? previousValue : numericColumns[0];
+  elements.csvChartColumn.value = selected;
+  return selected;
+}
+
+function showCsvChartEmpty(message) {
+  destroyChart("csv");
+  elements.csvChartEmpty.textContent = message;
+  elements.csvChartEmpty.classList.remove("hidden");
+  elements.csvChartWrap.classList.add("hidden");
+}
+
+function renderCsvMetricChart(data, selectedColumn) {
+  destroyChart("csv");
+
+  const numericColumns = Object.keys(data.numeric_stats || {});
+  if (numericColumns.length === 0 || !selectedColumn) {
+    elements.csvChartTitle.textContent = "Metric Trend & Anomalies";
+    elements.csvChartSubtitle.textContent = "No numeric columns detected in this CSV";
+    elements.csvChartAnomalyBadge.textContent = "0 numeric cols";
+    elements.csvChartAnomalyBadge.className = "badge badge-neutral";
+    showCsvChartEmpty("No numeric columns available to visualize. Try uploading a CSV with numeric metric columns.");
+    return;
+  }
+
+  if (typeof window.Chart === "undefined") {
+    showCsvChartEmpty("Chart library unavailable offline. Summary statistics and flagged anomaly tables remain active below.");
+    return;
+  }
+
+  const rows = Array.isArray(data.rows) ? data.rows : [];
+  if (rows.length === 0) {
+    showCsvChartEmpty("Row-level series was not returned by the API endpoint.");
+    return;
+  }
+
+  const tsColumn = detectTimestampColumn(data);
+  const multiDay = checkMultiDaySpan(rows, tsColumn);
+
+  const anomalyReasonsByRow = new Map();
+  (data.anomalies || []).forEach((item) => {
+    const matchingReasons = (item.reasons || []).filter((r) => r.column === selectedColumn);
+    if (matchingReasons.length > 0) {
+      anomalyReasonsByRow.set(item.row_index, matchingReasons);
+    }
+  });
+
+  const labels = [];
+  const rawXValues = [];
+  const seriesValues = [];
+  const anomalyValues = [];
+  let missingCount = 0;
+
+  rows.forEach((row) => {
+    const rowData = row.row_data || {};
+    const rawX = tsColumn ? rowData[tsColumn] : null;
+    labels.push(formatChartXLabel(rawX, row.row_index, Boolean(tsColumn), multiDay));
+    rawXValues.push(tsColumn && rawX !== null && rawX !== undefined ? String(rawX) : `Row #${row.row_index}`);
+
+    const rawMetric = rowData[selectedColumn];
+    const numericVal = typeof rawMetric === "number" && Number.isFinite(rawMetric) ? rawMetric : null;
+    if (numericVal === null) {
+      missingCount += 1;
+    }
+    seriesValues.push(numericVal);
+    anomalyValues.push(anomalyReasonsByRow.has(row.row_index) ? numericVal : null);
+  });
+
+  const colAnomalyCount = anomalyReasonsByRow.size;
+  elements.csvChartTitle.textContent = `${selectedColumn} Trend & Anomalies`;
+  elements.csvChartSubtitle.textContent = tsColumn
+    ? `Plotted across ${tsColumn} (${rows.length} rows${missingCount > 0 ? `, ${missingCount} missing` : ""})`
+    : `Plotted by row index (${rows.length} rows${missingCount > 0 ? `, ${missingCount} missing` : ""})`;
+
+  elements.csvChartAnomalyBadge.textContent = `${colAnomalyCount} ${colAnomalyCount === 1 ? "anomaly" : "anomalies"} in ${selectedColumn}`;
+  elements.csvChartAnomalyBadge.className = `badge ${colAnomalyCount > 0 ? "badge-danger" : "badge-ok"}`;
+
+  elements.csvChartEmpty.classList.add("hidden");
+  elements.csvChartWrap.classList.remove("hidden");
+
+  const ctx = elements.csvMetricChart.getContext("2d");
+  state.charts.csv = new window.Chart(ctx, {
+    type: "line",
+    data: {
+      labels,
+      datasets: [
+        {
+          label: selectedColumn,
+          data: seriesValues,
+          borderColor: "#2563eb",
+          backgroundColor: "rgba(37, 99, 235, 0.08)",
+          borderWidth: 2.2,
+          fill: true,
+          tension: 0.22,
+          spanGaps: false,
+          pointRadius: (context) => {
+            const row = rows[context.dataIndex];
+            if (!row || seriesValues[context.dataIndex] === null) {
+              return 0;
+            }
+            return anomalyReasonsByRow.has(row.row_index) ? 0 : 3.5;
+          },
+          pointHoverRadius: 6,
+          pointBackgroundColor: "#2563eb",
+          pointBorderColor: "#ffffff",
+          pointBorderWidth: 1.5,
+        },
+        {
+          label: "Flagged Anomaly",
+          data: anomalyValues,
+          showLine: false,
+          pointRadius: 7,
+          pointHoverRadius: 9,
+          pointBackgroundColor: "#dc2626",
+          pointBorderColor: "#ffffff",
+          pointBorderWidth: 2,
+          pointHoverBackgroundColor: "#b91c1c",
+          pointHoverBorderColor: "#ffffff",
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: {
+        mode: "index",
+        intersect: false,
+      },
+      plugins: {
+        title: {
+          display: true,
+          text: `${selectedColumn} vs ${tsColumn || "Row Index"}`,
+          color: "#0f172a",
+          font: {
+            size: 13,
+            weight: "600",
+          },
+          padding: {
+            bottom: 10,
+          },
+        },
+        legend: {
+          display: true,
+          position: "top",
+          align: "end",
+          labels: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            color: "#334155",
+            font: {
+              size: 12,
+              weight: "600",
+            },
+          },
+        },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.94)",
+          titleColor: "#f8fafc",
+          bodyColor: "#e2e8f0",
+          borderColor: "#334155",
+          borderWidth: 1,
+          padding: 10,
+          cornerRadius: 8,
+          filter: (tooltipItem) => {
+            if (tooltipItem.datasetIndex === 1) {
+              return tooltipItem.raw !== null;
+            }
+            return true;
+          },
+          callbacks: {
+            title: (items) => {
+              if (!items || items.length === 0) {
+                return "";
+              }
+              const idx = items[0].dataIndex;
+              const row = rows[idx];
+              const rowNum = row ? row.row_index : idx;
+              return tsColumn
+                ? `${rawXValues[idx]} (Row #${rowNum})`
+                : `Row #${rowNum}`;
+            },
+            label: (context) => {
+              if (context.datasetIndex === 1) {
+                return `Flagged Anomaly: ${formatNumber(context.parsed.y)}`;
+              }
+              if (context.parsed.y === null || context.parsed.y === undefined) {
+                return `${selectedColumn}: Missing value`;
+              }
+              return `${selectedColumn}: ${formatNumber(context.parsed.y)}`;
+            },
+            afterBody: (items) => {
+              if (!items || items.length === 0) {
+                return [];
+              }
+              const row = rows[items[0].dataIndex];
+              if (!row) {
+                return [];
+              }
+              const reasons = anomalyReasonsByRow.get(row.row_index);
+              if (!reasons || reasons.length === 0) {
+                return [];
+              }
+              return reasons.map((r) => `• ${r.message}`);
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          title: {
+            display: true,
+            text: tsColumn ? `Timestamp (${tsColumn})` : "Row Index",
+            color: "#475569",
+            font: {
+              size: 12,
+              weight: "600",
+            },
+          },
+          grid: {
+            color: "#f1f5f9",
+          },
+          ticks: {
+            color: "#64748b",
+            maxRotation: 35,
+            autoSkip: true,
+            maxTicksLimit: 10,
+            font: {
+              size: 11,
+            },
+          },
+        },
+        y: {
+          title: {
+            display: true,
+            text: selectedColumn,
+            color: "#475569",
+            font: {
+              size: 12,
+              weight: "600",
+            },
+          },
+          grid: {
+            color: "#e2e8f0",
+          },
+          ticks: {
+            color: "#64748b",
+            font: {
+              size: 11,
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+const barCountLabelsPlugin = {
+  id: "barCountLabels",
+  afterDatasetsDraw(chart) {
+    const { ctx } = chart;
+    const meta = chart.getDatasetMeta(0);
+    if (!meta || !meta.data) {
+      return;
+    }
+    ctx.save();
+    ctx.font = "700 11px -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+    meta.data.forEach((bar, index) => {
+      const value = chart.data.datasets[0].data[index];
+      const label = chart.data.labels[index];
+      const isHighSeverity = label === "CRITICAL" || label === "ERROR";
+      ctx.fillStyle = isHighSeverity && value > 0 ? "#991b1b" : "#334155";
+      ctx.fillText(String(value), bar.x, bar.y - 5);
+    });
+    ctx.restore();
+  },
+};
+
+function renderLogsSeverityChart(data) {
+  destroyChart("logs");
+
+  const counts = data.level_counts || {};
+  const orderedLevels = ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG", "UNKNOWN"];
+  const values = orderedLevels.map((level) => counts[level] ?? 0);
+  const total = data.total_lines || values.reduce((sum, n) => sum + n, 0);
+  const highSeverityCount = (counts.CRITICAL || 0) + (counts.ERROR || 0);
+  const highSeverityPct = total > 0 ? ((highSeverityCount / total) * 100).toFixed(1) : "0.0";
+
+  elements.logsChartHighlightBadge.textContent = `${highSeverityCount} CRITICAL/ERROR (${highSeverityPct}%)`;
+  elements.logsChartHighlightBadge.className = `badge ${highSeverityCount > 0 ? "badge-danger" : "badge-ok"}`;
+
+  if (total === 0) {
+    elements.logsChartEmpty.textContent = "No log lines parsed to visualize.";
+    elements.logsChartEmpty.classList.remove("hidden");
+    elements.logsChartWrap.classList.add("hidden");
+    return;
+  }
+
+  if (typeof window.Chart === "undefined") {
+    elements.logsChartEmpty.textContent = "Chart library unavailable offline. Severity breakdown tiles remain active above.";
+    elements.logsChartEmpty.classList.remove("hidden");
+    elements.logsChartWrap.classList.add("hidden");
+    return;
+  }
+
+  elements.logsChartEmpty.classList.add("hidden");
+  elements.logsChartWrap.classList.remove("hidden");
+
+  const barColors = {
+    CRITICAL: "rgba(153, 27, 27, 0.92)",
+    ERROR: "rgba(220, 38, 38, 0.88)",
+    WARNING: "rgba(245, 158, 11, 0.82)",
+    INFO: "rgba(37, 99, 235, 0.82)",
+    DEBUG: "rgba(100, 116, 139, 0.72)",
+    UNKNOWN: "rgba(148, 163, 184, 0.55)",
+  };
+
+  const borderColors = {
+    CRITICAL: "#7f1d1d",
+    ERROR: "#b91c1c",
+    WARNING: "#d97706",
+    INFO: "#1d4ed8",
+    DEBUG: "#475569",
+    UNKNOWN: "#64748b",
+  };
+
+  const maxVal = Math.max(...values, 1);
+  const ctx = elements.logsSeverityChart.getContext("2d");
+
+  state.charts.logs = new window.Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: orderedLevels,
+      datasets: [
+        {
+          label: "Log Entries",
+          data: values,
+          backgroundColor: orderedLevels.map((lvl) => barColors[lvl]),
+          borderColor: orderedLevels.map((lvl) => borderColors[lvl]),
+          borderWidth: orderedLevels.map((lvl) => (lvl === "CRITICAL" || lvl === "ERROR" ? 2 : 1)),
+          borderRadius: 7,
+          maxBarThickness: 58,
+        },
+      ],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        title: {
+          display: true,
+          text: `Severity Distribution (${formatNumber(total, 0)} Total Lines)`,
+          color: "#0f172a",
+          font: {
+            size: 13,
+            weight: "600",
+          },
+          padding: {
+            bottom: 14,
+          },
+        },
+        legend: {
+          display: false,
+        },
+        tooltip: {
+          backgroundColor: "rgba(15, 23, 42, 0.94)",
+          titleColor: "#f8fafc",
+          bodyColor: "#e2e8f0",
+          borderColor: "#334155",
+          borderWidth: 1,
+          padding: 10,
+          cornerRadius: 8,
+          callbacks: {
+            label: (context) => {
+              const count = context.parsed.y ?? 0;
+              const pct = total > 0 ? ((count / total) * 100).toFixed(1) : "0.0";
+              const tag =
+                context.label === "CRITICAL" || context.label === "ERROR"
+                  ? " [High Severity]"
+                  : "";
+              return `${formatNumber(count, 0)} entries (${pct}%)${tag}`;
+            },
+          },
+        },
+      },
+      scales: {
+        x: {
+          title: {
+            display: true,
+            text: "Severity Category",
+            color: "#475569",
+            font: {
+              size: 12,
+              weight: "600",
+            },
+          },
+          grid: {
+            display: false,
+          },
+          ticks: {
+            color: (context) => {
+              const label = orderedLevels[context.index];
+              if (label === "CRITICAL") return "#991b1b";
+              if (label === "ERROR") return "#dc2626";
+              return "#475569";
+            },
+            font: (context) => {
+              const label = orderedLevels[context.index];
+              const isHigh = label === "CRITICAL" || label === "ERROR";
+              return {
+                size: 11,
+                weight: isHigh ? "700" : "600",
+              };
+            },
+          },
+        },
+        y: {
+          beginAtZero: true,
+          suggestedMax: Math.ceil(maxVal * 1.18),
+          title: {
+            display: true,
+            text: "Entry Count",
+            color: "#475569",
+            font: {
+              size: 12,
+              weight: "600",
+            },
+          },
+          grid: {
+            color: "#e2e8f0",
+          },
+          ticks: {
+            precision: 0,
+            color: "#64748b",
+            font: {
+              size: 11,
+            },
+          },
+        },
+      },
+    },
+    plugins: [barCountLabelsPlugin],
+  });
+}
+
 function renderCsvResults(data) {
   const missingEntries = Object.values(data.missing_values || {});
   const totalMissing = missingEntries.reduce((sum, item) => sum + (item.count || 0), 0);
+  const csvAnomalyAccent = data.anomaly_count > 0 ? "alert-accent" : "ok-accent";
 
   elements.csvSummaryCards.innerHTML = `
     <div class="metric-card">
-      <div class="metric-label">Total Rows</div>
+      <div class="metric-card-top">
+        <div class="metric-label">Total Rows</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="4" width="18" height="16" rx="2" />
+            <line x1="3" y1="10" x2="21" y2="10" />
+            <line x1="3" y1="15" x2="21" y2="15" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.row_count, 0))}</div>
       <div class="metric-sub">Records analyzed</div>
     </div>
     <div class="metric-card">
-      <div class="metric-label">Columns</div>
+      <div class="metric-card-top">
+        <div class="metric-label">Columns</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2" />
+            <line x1="9" y1="3" x2="9" y2="21" />
+            <line x1="15" y1="3" x2="15" y2="21" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.column_count, 0))}</div>
       <div class="metric-sub">${escapeHtml(String(Object.keys(data.numeric_stats || {}).length))} numeric columns</div>
     </div>
     <div class="metric-card">
-      <div class="metric-label">Missing Values</div>
+      <div class="metric-card-top">
+        <div class="metric-label">Missing Values</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9" />
+            <line x1="9" y1="9" x2="15" y2="15" />
+            <line x1="15" y1="9" x2="9" y2="15" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(totalMissing, 0))}</div>
       <div class="metric-sub">Across all columns</div>
     </div>
-    <div class="metric-card ${data.anomaly_count > 0 ? "alert-accent" : ""}">
-      <div class="metric-label">Anomalies Found</div>
+    <div class="metric-card ${csvAnomalyAccent}">
+      <div class="metric-card-top">
+        <div class="metric-label">Anomalies Found</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.anomaly_count, 0))}</div>
       <div class="metric-sub">Z-score &amp; IQR flagged rows</div>
     </div>
@@ -334,28 +963,29 @@ function renderCsvResults(data) {
       const missing = missingMap[col] || { count: 0, percentage: 0 };
       const stats = statsMap[col];
       const missingDisplay = `${missing.count} (${missing.percentage}%)`;
+      const missingCls = missing.count > 0 ? "missing-pill has-missing" : "missing-pill";
 
       if (!stats) {
         return `
           <tr>
-            <td><strong>${escapeHtml(col)}</strong></td>
-            <td>${escapeHtml(missingDisplay)}</td>
-            <td colspan="7" class="field-hint">Non-numeric column</td>
+            <td class="col-name-cell">${escapeHtml(col)}</td>
+            <td><span class="${missingCls}">${escapeHtml(missingDisplay)}</span></td>
+            <td colspan="7"><span class="non-numeric-badge">Non-numeric column</span></td>
           </tr>
         `;
       }
 
       return `
         <tr>
-          <td><strong>${escapeHtml(col)}</strong></td>
-          <td>${escapeHtml(missingDisplay)}</td>
-          <td>${escapeHtml(formatNumber(stats.mean))}</td>
-          <td>${escapeHtml(formatNumber(stats.std))}</td>
-          <td>${escapeHtml(formatNumber(stats.min))}</td>
-          <td>${escapeHtml(formatNumber(stats.q1))}</td>
-          <td>${escapeHtml(formatNumber(stats.median))}</td>
-          <td>${escapeHtml(formatNumber(stats.q3))}</td>
-          <td>${escapeHtml(formatNumber(stats.max))}</td>
+          <td class="col-name-cell">${escapeHtml(col)}</td>
+          <td><span class="${missingCls}">${escapeHtml(missingDisplay)}</span></td>
+          <td class="num">${escapeHtml(formatNumber(stats.mean))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.std))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.min))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.q1))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.median))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.q3))}</td>
+          <td class="num">${escapeHtml(formatNumber(stats.max))}</td>
         </tr>
       `;
     })
@@ -388,13 +1018,13 @@ function renderCsvResults(data) {
           .map((reason) => {
             const methodClass = reason.method === "iqr" ? "method-tag iqr" : "method-tag";
             const methodLabel = reason.method === "iqr" ? "IQR" : "Z-SCORE";
-            return `<li><span class="${methodClass}">${methodLabel}</span>${escapeHtml(reason.message)}</li>`;
+            return `<li><span class="${methodClass}">${methodLabel}</span><span>${escapeHtml(reason.message)}</span></li>`;
           })
           .join("");
 
         return `
           <tr class="anomaly-row">
-            <td><strong>#${escapeHtml(String(item.row_index))}</strong></td>
+            <td><span class="row-index-badge">#${escapeHtml(String(item.row_index))}</span></td>
             <td><div class="row-kv-list">${kvChips}</div></td>
             <td><ul class="reason-list">${reasonsHtml}</ul></td>
           </tr>
@@ -404,25 +1034,59 @@ function renderCsvResults(data) {
   }
 
   elements.csvResults.classList.remove("hidden");
+
+  state.csvAnalysis = data;
+  const selectedColumn = populateCsvMetricSelector(Object.keys(data.numeric_stats || {}));
+  renderCsvMetricChart(data, selectedColumn);
 }
 
 function renderLogsResults(data) {
   const counts = data.level_counts || {};
   const errorAndCritical = (counts.ERROR || 0) + (counts.CRITICAL || 0);
+  const errorAccent = errorAndCritical > 0 ? "alert-accent" : "ok-accent";
+  const logsAnomalyAccent = data.anomaly_count > 0 ? "alert-accent" : "ok-accent";
 
   elements.logsSummaryCards.innerHTML = `
     <div class="metric-card">
-      <div class="metric-label">Total Log Lines</div>
+      <div class="metric-card-top">
+        <div class="metric-label">Total Log Lines</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="8" y1="6" x2="21" y2="6" />
+            <line x1="8" y1="12" x2="21" y2="12" />
+            <line x1="8" y1="18" x2="21" y2="18" />
+            <line x1="3" y1="6" x2="3.01" y2="6" />
+            <line x1="3" y1="12" x2="3.01" y2="12" />
+            <line x1="3" y1="18" x2="3.01" y2="18" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.total_lines, 0))}</div>
       <div class="metric-sub">Non-empty entries parsed</div>
     </div>
-    <div class="metric-card ${errorAndCritical > 0 ? "alert-accent" : ""}">
-      <div class="metric-label">Error Rate</div>
+    <div class="metric-card ${errorAccent}">
+      <div class="metric-card-top">
+        <div class="metric-label">Error Rate</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.error_rate_pct))}%</div>
       <div class="metric-sub">${escapeHtml(String(errorAndCritical))} ERROR + CRITICAL lines</div>
     </div>
-    <div class="metric-card ${data.anomaly_count > 0 ? "alert-accent" : ""}">
-      <div class="metric-label">Anomalies Found</div>
+    <div class="metric-card ${logsAnomalyAccent}">
+      <div class="metric-card-top">
+        <div class="metric-label">Anomalies Found</div>
+        <span class="metric-icon" aria-hidden="true">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+            <line x1="12" y1="9" x2="12" y2="13" />
+            <line x1="12" y1="17" x2="12.01" y2="17" />
+          </svg>
+        </span>
+      </div>
       <div class="metric-value">${escapeHtml(formatNumber(data.anomaly_count, 0))}</div>
       <div class="metric-sub">Severity, burst, or length flags</div>
     </div>
@@ -460,7 +1124,7 @@ function renderLogsResults(data) {
         const level = entry.level || "UNKNOWN";
         return `
           <tr class="anomaly-row">
-            <td><strong>L${escapeHtml(String(entry.line_number))}</strong></td>
+            <td><span class="row-index-badge">L${escapeHtml(String(entry.line_number))}</span></td>
             <td><span class="level-pill level-${escapeHtml(level)}">${escapeHtml(level)}</span></td>
             <td>${escapeHtml(entry.reason)}</td>
             <td class="log-content-cell">${escapeHtml(entry.content)}</td>
@@ -471,6 +1135,7 @@ function renderLogsResults(data) {
   }
 
   elements.logsResults.classList.remove("hidden");
+  renderLogsSeverityChart(data);
 }
 
 async function handleCsvSubmit(event) {
@@ -620,6 +1285,8 @@ function init() {
   elements.clearCsvBtn.addEventListener("click", () => {
     hideError(elements.csvError);
     setCsvFile(null);
+    state.csvAnalysis = null;
+    destroyChart("csv");
     elements.zThresholdInput.value = "2.5";
     elements.csvResults.classList.add("hidden");
   });
@@ -627,9 +1294,16 @@ function init() {
   elements.clearLogsBtn.addEventListener("click", () => {
     hideError(elements.logsError);
     setLogFile(null);
+    destroyChart("logs");
     elements.logTextInput.value = "";
     updateLogLineCounter();
     elements.logsResults.classList.add("hidden");
+  });
+
+  elements.csvChartColumn.addEventListener("change", () => {
+    if (state.csvAnalysis && elements.csvChartColumn.value) {
+      renderCsvMetricChart(state.csvAnalysis, elements.csvChartColumn.value);
+    }
   });
 
   elements.csvForm.addEventListener("submit", handleCsvSubmit);

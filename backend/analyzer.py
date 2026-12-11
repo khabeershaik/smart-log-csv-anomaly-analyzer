@@ -170,8 +170,16 @@ def analyze_csv(file_bytes: bytes, z_threshold: float = 2.5) -> dict[str, Any]:
             "iqr_upper": q3_val + 1.5 * iqr_val if iqr_val > 0 else None,
         }
 
+    rows: list[dict[str, Any]] = []
     anomalies: list[dict[str, Any]] = []
     for idx, row in df.iterrows():
+        row_data = {str(col): _to_native(row[col]) for col in df.columns}
+        rows.append(
+            {
+                "row_index": int(idx),
+                "row_data": row_data,
+            }
+        )
         reasons: list[dict[str, Any]] = []
         for col in numeric_columns:
             raw_val = row[col]
@@ -234,7 +242,6 @@ def analyze_csv(file_bytes: bytes, z_threshold: float = 2.5) -> dict[str, Any]:
                     )
 
         if reasons:
-            row_data = {str(col): _to_native(row[col]) for col in df.columns}
             anomalies.append(
                 {
                     "row_index": int(idx),
@@ -252,6 +259,7 @@ def analyze_csv(file_bytes: bytes, z_threshold: float = 2.5) -> dict[str, Any]:
         "z_threshold": float(z_threshold),
         "anomaly_count": len(anomalies),
         "anomalies": anomalies,
+        "rows": rows,
     }
 
 
